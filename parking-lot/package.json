@@ -1,0 +1,14 @@
+{
+  "name": "learnlld-parking-lot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Interview-ready parking lot low-level design in JavaScript",
+  "scripts": {
+    "start": "node src/demo.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
