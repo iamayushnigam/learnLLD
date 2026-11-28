@@ -35,17 +35,14 @@ class ParkingLot {
     if (!Array.isArray(floors) || floors.some((floor) => !(floor instanceof ParkingFloor))) {
       throw new ValidationError('Floors must be an array of ParkingFloor instances');
     }
-    if (!spotAllocationStrategy || typeof spotAllocationStrategy.findSpot !== 'function') {
-      throw new ValidationError('A spot allocation strategy is required');
-    }
-    if (!feeStrategy || typeof feeStrategy.calculateFee !== 'function') {
-      throw new ValidationError('A fee strategy is required');
-    }
-    if (!paymentProcessor || typeof paymentProcessor.process !== 'function') {
-      throw new ValidationError('A payment processor is required');
-    }
-    if (typeof clock !== 'function' || typeof idGenerator !== 'function') {
-      throw new ValidationError('Clock and id generator must be functions');
+    if (
+      typeof spotAllocationStrategy?.findSpot !== 'function' ||
+      typeof feeStrategy?.calculateFee !== 'function' ||
+      typeof paymentProcessor?.process !== 'function' ||
+      typeof clock !== 'function' ||
+      typeof idGenerator !== 'function'
+    ) {
+      throw new ValidationError('Parking lot dependencies are invalid');
     }
     if (new Set(floors.map((floor) => floor.id)).size !== floors.length) {
       throw new ValidationError('Floor ids must be unique within a parking lot');
@@ -59,19 +56,11 @@ class ParkingLot {
     this.clock = clock;
     this.idGenerator = idGenerator;
 
-    for (const floor of this.#floors) {
-      for (const spot of floor.getSpots()) {
-        if (this.#spotsById.has(spot.id)) {
-          throw new ValidationError(`Spot id ${spot.id} must be unique within a parking lot`);
-        }
-        this.#spotsById.set(spot.id, spot);
-      }
+    const spots = this.#floors.flatMap((floor) => floor.getSpots());
+    if (new Set(spots.map((spot) => spot.id)).size !== spots.length) {
+      throw new ValidationError('Spot ids must be unique within a parking lot');
     }
-
-  }
-
-  get floors() {
-    return [...this.#floors];
+    this.#spotsById = new Map(spots.map((spot) => [spot.id, spot]));
   }
 
   park(vehicle) {

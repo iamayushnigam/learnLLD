@@ -3,16 +3,13 @@ const { PaymentMethod, PaymentStatus } = require('../domain/enums');
 const { Payment } = require('../domain/payment');
 const { ValidationError } = require('../domain/errors');
 
-class PaymentProcessor {
-  process() {
-    throw new Error('PaymentProcessor.process must be implemented');
-  }
-}
-
-class MockPaymentProcessor extends PaymentProcessor {
+class MockPaymentProcessor {
   constructor({ shouldSucceed = () => true, clock = () => new Date(), idGenerator = randomUUID } = {}) {
-    super();
-    if (typeof shouldSucceed !== 'function' || typeof clock !== 'function' || typeof idGenerator !== 'function') {
+    if (
+      typeof shouldSucceed !== 'function' ||
+      typeof clock !== 'function' ||
+      typeof idGenerator !== 'function'
+    ) {
       throw new ValidationError('Payment processor dependencies must be functions');
     }
     this.shouldSucceed = shouldSucceed;
@@ -28,16 +25,18 @@ class MockPaymentProcessor extends PaymentProcessor {
       throw new ValidationError(`Unsupported payment method: ${method}`);
     }
 
+    const status = this.shouldSucceed({ amountCents, method })
+      ? PaymentStatus.SUCCESS
+      : PaymentStatus.FAILED;
+
     return new Payment({
       id: this.idGenerator(),
       amountCents,
       method,
-      status: this.shouldSucceed({ amountCents, method })
-        ? PaymentStatus.SUCCESS
-        : PaymentStatus.FAILED,
+      status,
       createdAt: this.clock(),
     });
   }
 }
 
-module.exports = { MockPaymentProcessor, PaymentProcessor };
+module.exports = { MockPaymentProcessor };

@@ -1,458 +1,867 @@
-# LearnLLD: Parking Lot
+# Parking Lot LLD in JavaScript
 
-A complete, runnable JavaScript low-level design exercise for a multi-floor parking lot. The code is intentionally dependency-free and uses Node.js built-ins so you can clone, run, inspect, and extend it for interview practice.
+Imagine a big building with many parking spaces. A car arrives, gets a free
+space, and receives a ticket. When it leaves, the ticket tells us how long it
+stayed and how much it should pay.
 
-## What you'll learn
-
-- Turning an open-ended prompt into requirements, assumptions, and invariants.
-- Modeling entities and their relationships with an object-oriented design.
-- Applying the Strategy pattern for spot allocation and fee calculation.
-- Keeping payment integration behind a replaceable boundary.
-- Protecting state transitions when payment fails.
-- Writing deterministic tests by injecting a clock and ID generators.
-- Explaining complexity, concurrency, persistence, and trade-offs in an interview.
-
-## Requirements and assumptions
-
-### Functional requirements
-
-1. Park motorcycles, cars, and trucks in a multi-floor lot.
-2. Select a compatible available space, preferring the smallest suitable spot.
-3. Issue a unique ticket containing vehicle, spot, floor, and entry time.
-4. Calculate a fee at exit and request payment.
-5. Release the spot only after successful payment.
-6. Report availability and reject invalid or repeated operations.
-
-### Deliberate interview assumptions
-
-- A motorcycle fits a motorcycle, compact, or large spot; a car fits compact or large; a truck fits only large.
-- One vehicle occupies one spot. Real garages may allow motorcycles to share a space or trucks to span multiple spaces.
-- Billing rounds up to whole hours after a configurable grace period. A stay entirely within the grace period is free.
-- Fees are integer cents to avoid floating-point currency errors.
-- The in-memory payment processor is a test/demo stand-in, not a real payment integration.
-- State is in memory; persistence, distributed coordination, reservations, and physical gate hardware are follow-up design concerns.
-
-Clarify these assumptions with the interviewer before coding. The requirements are deliberately scoped so the core domain can be implemented and tested in a short interview.
+This project is that little parking building, written in JavaScript. We will
+first understand it like a simple story, then connect the story to the names
+you may hear in an LLD interview.
 
 ## Run it
 
+Requires Node.js 20 or later. No extra packages are needed.
+
 ```bash
+cd parking-lot
 npm test
 npm start
 ```
 
-Requires Node.js 20 or later. No `npm install` is needed.
+`npm start` parks a car, prints its ticket and spot, then simulates payment and
+the car leaving.
 
-## Example
+## The story
 
-```js
-const {
-  BestFitSpotAllocationStrategy,
-  Car,
-  EntryGate,
-  ExitGate,
-  HourlyFeeStrategy,
-  MockPaymentProcessor,
-  ParkingFloor,
-  ParkingLot,
-  ParkingSpot,
-  SpotType,
-} = require('./src');
+1. A car drives to the entrance.
+2. The parking lot helper looks for a space that fits the car.
+3. The car parks there and gets a ticket with its entry time.
+4. Later, the driver shows the ticket at the exit.
+5. The lot works out the fee and asks the payment helper to collect it.
+6. If payment works, the ticket closes and the space becomes free again.
+7. If payment fails, the ticket stays open and the car keeps its space.
 
-const floor = new ParkingFloor('F1', [
-  new ParkingSpot('F1-M1', SpotType.MOTORCYCLE, 'F1'),
-  new ParkingSpot('F1-C1', SpotType.COMPACT, 'F1'),
-  new ParkingSpot('F1-L1', SpotType.LARGE, 'F1'),
-]);
+That is the main idea. The rest of the code gives each little job to a
+different class so one giant class does not have to do everything.
 
-const lot = new ParkingLot({
-  name: 'Central Garage',
-  floors: [floor],
-  spotAllocationStrategy: new BestFitSpotAllocationStrategy(),
-  feeStrategy: new HourlyFeeStrategy(),
-  paymentProcessor: new MockPaymentProcessor(),
-});
+## Our pretend parking rules
 
-const entryGate = new EntryGate('ENTRY-1', lot);
-const exitGate = new ExitGate('EXIT-1', lot);
+Real parking lots have different rules. For this lesson, we choose these:
 
-const ticket = entryGate.issueTicket(new Car('ABC-123'));
-console.log(ticket.spotId); // F1-C1
-const receipt = exitGate.processExit(ticket.id, 'CARD');
-console.log(receipt.amountCents);
+- We have motorcycles, cars, and trucks.
+- A motorcycle can use a motorcycle, compact, or large space.
+- A car can use a compact or large space.
+- A truck can use only a large space.
+- We try the smallest space that fits. For example, a car tries compact before
+  large.
+- One vehicle uses one space.
+- A car pays 500 cents for each billable hour. Even 61 minutes counts as two
+  hours. The other vehicle prices are in the code.
+- A free grace period can be set. If the stay is within that period, there is
+  no fee.
+- The example payment helper pretends payments succeed. It does not charge
+  real money.
+- Everything is kept in memory. Restarting the program forgets the tickets
+  and parked cars.
+
+In an interview, say these are assumptions and ask whether the interviewer
+wants different rules.
+
+## Meet the characters
+
+Think of the system as a small team. Each character has one main job.
+
+| Code character | In our story | Its job |
+| --- | --- | --- |
+| `Vehicle` | The visitor's car or motorcycle | Remembers the plate and vehicle type. |
+| `ParkingSpot` | One numbered parking space | Knows its size and whether a vehicle is parked there. |
+| `ParkingFloor` | One level of the building | Holds that floor's parking spaces. |
+| `Ticket` | The visitor's claim card | Remembers who parked, where, and when. |
+| `ParkingLot` | The building manager | Coordinates parking, tickets, fees, payment, and exit. |
+| `BestFitSpotAllocationStrategy` | The space-finder helper | Chooses a suitable free space. |
+| `HourlyFeeStrategy` | The fee calculator | Calculates the cost of the stay. |
+| `PaymentProcessor` | The payment-machine plug | Gives the lot one way to ask for payment. |
+| `Payment` | A payment receipt | Records amount, method, result, and time. |
+
+Physical doors, cameras, and gate controllers are outside this small program.
+They can call `ParkingLot.park()` and `ParkingLot.unpark()` directly.
+
+### The most important rule: protect the spaces
+
+A parking space is like a toy box with a careful gatekeeper. People can ask
+the spot to `park(vehicle)` or `release(vehicle)`, but they cannot secretly
+change its private “occupied” note.
+
+The spot checks:
+
+- Does this kind of vehicle fit?
+- Is the space already taken?
+- Is the vehicle being released the same one that parked here?
+
+This keeps the parking lot from accidentally putting two cars in one space or
+freeing the wrong space.
+
+## What happens when a car arrives?
+
+```text
+Driver -> ParkingLot -> Spot finder
+             |
+             +-> pick a free matching spot
+             +-> make a ticket
+             +-> park the car
+             +-> return the ticket
 ```
 
-The runnable version is in [`src/demo.js`](./src/demo.js); the public exports are in [`src/index.js`](./src/index.js).
+In regular words:
 
-## Class diagram (UML)
+1. The caller asks `ParkingLot` to park the car.
+2. `ParkingLot` asks the spot-finder helper to find a space.
+3. The helper checks the preferred size first. A car tries compact spaces,
+   then large spaces.
+4. The lot checks that the helper returned a real, free space belonging to
+   this lot.
+5. The lot makes a ticket with a unique ID and the current time.
+6. The spot records the car, and the ticket is saved.
+
+If no space fits, the lot says “no suitable space” and does not make a ticket
+or change any space.
+
+## What happens when the car leaves?
+
+```text
+Driver -> ParkingLot -> Fee calculator
+             |
+             +-> Payment helper (if fee > 0)
+             +-> close ticket and free its spot on success
+```
+
+1. The caller gives the ticket ID to `ParkingLot`.
+2. The lot checks that the ticket exists and is still open.
+3. The fee calculator works out the price.
+4. If money is due, the lot asks the payment helper to collect it.
+5. If payment succeeds, the lot closes the ticket and frees that ticket's
+   exact space.
+6. If payment fails, the attempt is recorded, but the ticket stays open and
+   the space stays occupied.
+
+Why not free the space before taking payment? Because then another car could
+take it while the first driver's exit is still unpaid.
+
+If the fee is zero, payment is skipped, the ticket closes, and the space is
+freed. In that case `unpark()` returns `null` because there was no payment
+receipt.
+
+## UML diagrams: class structure and request flow
+
+UML is a way to draw a system before or while we code it. In an interview,
+these two diagrams answer different questions:
+
+- **Class diagram:** What are the main classes, what does each one know, and
+  how are they connected?
+- **Sequence diagram:** For one request, which object talks to which object,
+  and in what order?
+
+Draw the class diagram first to explain the shape of the design. Then draw
+the entry and exit sequence diagrams to prove that the important use cases
+work.
+
+### Class diagram: the system's map
+
+Read each class box as a little card:
+
+- The top is the class name.
+- The middle lists important data it remembers.
+- The bottom lists important actions it can perform.
+- `+` means public: another object may call it.
+- `-` means private: other objects should not edit it directly.
 
 ```mermaid
 classDiagram
   class ParkingLot {
-    -name
-    -floors
-    -tickets
-    +park(vehicle) Ticket
-    +unpark(ticketId, paymentMethod) Payment
-    +getAvailability()
-    +getTicket(ticketId)
+    -floors: ParkingFloor[]
+    -tickets: Map
+    -spotsById: Map
+    +spotAllocationStrategy: SpotAllocationStrategy
+    +feeStrategy: FeeStrategy
+    +paymentProcessor: PaymentProcessor
+    +clock: Function
+    +idGenerator: Function
+    +park(vehicle): Ticket
+    +unpark(ticketId, paymentMethod): Payment or null
+    +getTicket(ticketId): Ticket or null
+    +getAvailability(): Availability
   }
   class ParkingFloor {
-    -id
-    -spots
-    +getSpots()
-    +getAvailability()
+    +id: string
+    -spots: ParkingSpot[]
+    +getSpots(): ParkingSpot[]
+    +getAvailability(): Availability
   }
   class ParkingSpot {
-    +id
-    +type
-    +floorId
-    -currentVehicle
-    +canFit(vehicle) boolean
-    +park(vehicle)
-    +release(vehicle)
+    +id: string
+    +type: SpotType
+    +floorId: string
+    -currentVehicle: OptionalVehicle
+    +isAvailable: boolean
+    +canFit(vehicle): boolean
+    +park(vehicle): void
+    +release(vehicle): void
   }
   class Vehicle {
-    +licensePlate
-    +type
+    +licensePlate: string
+    +type: VehicleType
   }
+  class Motorcycle
+  class Car
+  class Truck
   class Ticket {
-    +id
-    +vehicle
-    +spotId
-    +floorId
-    +issuedAt
-    +status
-    +payments
-    +close(exitAt, feeCents)
+    +id: string
+    +vehicle: Vehicle
+    +spotId: string
+    +floorId: string
+    +issuedAt: Date
+    +status: TicketStatus
+    +closedAt: Date or null
+    +totalFeeCents: number or null
+    -payments: Payment[]
+    +addPayment(payment): void
+    +close(exitAt, feeCents): void
   }
-  class EntryGate {
-    +issueTicket(vehicle) Ticket
-  }
-  class ExitGate {
-    +processExit(ticketId, method) Payment
+  class Payment {
+    +id: string
+    +amountCents: number
+    +method: PaymentMethod
+    +status: PaymentStatus
+    +createdAt: Date
   }
   class SpotAllocationStrategy {
     <<interface>>
-    +findSpot(floors, vehicle) ParkingSpot
+    +findSpot(floors, vehicle): ParkingSpot or null
   }
   class BestFitSpotAllocationStrategy
   class FeeStrategy {
     <<interface>>
-    +calculateFee(ticket, exitAt) number
+    +calculateFee(ticket, exitAt): number
   }
   class HourlyFeeStrategy
   class PaymentProcessor {
     <<interface>>
-    +process(amountCents, method) Payment
+    +process(amountCents, method): Payment
   }
-  class Payment
+  class MockPaymentProcessor
+  class TicketStatus {
+    <<enumeration>>
+    ACTIVE
+    CLOSED
+  }
+  class PaymentStatus {
+    <<enumeration>>
+    SUCCESS
+    FAILED
+  }
 
-  ParkingLot "1" o-- "*" ParkingFloor
-  ParkingFloor "1" o-- "*" ParkingSpot
-  ParkingSpot "0..1" --> "1" Vehicle : occupied by
-  ParkingLot "1" o-- "*" Ticket : history
-  Ticket "*" --> "1" Vehicle
-  Ticket "*" --> "1" ParkingSpot : spotId
-  EntryGate --> ParkingLot
-  ExitGate --> ParkingLot
-  ParkingLot --> SpotAllocationStrategy
+  ParkingLot "1" o-- "0..*" ParkingFloor : configured floors
+  ParkingFloor "1" *-- "0..*" ParkingSpot : contains
+  ParkingLot "1" o-- "0..*" Ticket : ticket history
+  ParkingSpot "1" --> "0..1" Vehicle : current occupant
+  Ticket "0..*" --> "1" Vehicle : vehicle for visit
+  Ticket "0..*" --> "1" ParkingSpot : spotId reference
+  Ticket "1" *-- "0..*" Payment : payment attempts
+  ParkingLot --> SpotAllocationStrategy : asks to find a spot
+  ParkingLot --> FeeStrategy : asks for a fee
+  ParkingLot --> PaymentProcessor : asks for payment
+  Vehicle <|-- Motorcycle
+  Vehicle <|-- Car
+  Vehicle <|-- Truck
   BestFitSpotAllocationStrategy ..|> SpotAllocationStrategy
-  ParkingLot --> FeeStrategy
   HourlyFeeStrategy ..|> FeeStrategy
-  ParkingLot --> PaymentProcessor
-  Ticket "1" o-- "*" Payment
+  MockPaymentProcessor ..|> PaymentProcessor
 ```
 
-The strategy interfaces are represented as JavaScript classes whose base methods throw. JavaScript has no built-in interface keyword; subclasses provide the behavior.
+#### First, understand the line endings and numbers
 
-## Main flows
+The number written near a class tells how many objects at that end can be
+connected:
 
-### Entry
+| UML number | Plain meaning | Example |
+| --- | --- | --- |
+| `1` | Exactly one | Every ticket belongs to one vehicle. |
+| `0..1` | None or one | A spot is empty, or has one vehicle. |
+| `0..*` | None, one, or many | A lot can have zero or many tickets in its history. |
+| `*` | Many; shorthand for `0..*` in some diagrams | Many visits may have tickets for a vehicle. |
 
-1. The entry gate delegates to `ParkingLot.park(vehicle)`.
-2. The allocation strategy scans floors/spots and selects the smallest compatible free spot.
-3. The lot reserves the spot and creates an active ticket with an injected-clock timestamp.
-4. If no compatible spot exists, `ParkingFullError` is raised and no state changes.
+The two labels on a relationship must be read together. For example:
 
-### Exit
+```text
+ParkingFloor "1" *-- "0..*" ParkingSpot
+```
 
-1. The exit gate delegates to `ParkingLot.unpark(ticketId, paymentMethod)`.
-2. The lot verifies that the ticket exists and is active.
-3. The fee strategy calculates the amount from entry/exit time and vehicle type.
-4. For a nonzero fee, the payment processor returns a successful or failed payment.
-5. On failure, the attempt is recorded, the ticket stays active, and the spot remains occupied.
-6. On success (or a zero fee), the ticket closes and the spot is released.
+means one floor contains zero or many spots, and each of those spots belongs
+to one floor. The `*--` diamond is on the container (`ParkingFloor`) side.
+
+#### What do the different arrows mean?
+
+- `A --> B` — A knows about or uses B. Example: `ParkingLot` calls its spot
+  allocation strategy.
+- `A o-- B` — A keeps a group of B objects, but the diagram does not claim
+  that B's whole lifetime must be controlled by A. This is aggregation.
+- `A *-- B` — B is treated as a part inside A. This is composition.
+- `Base <|-- Child` — Child is a more specific kind of Base. For example, a
+  `Car` is a `Vehicle`.
+- The arrow points toward the class being used or inherited from.
+
+UML is a communication tool, not a law of physics. The important interview
+skill is to explain what each line means in *your* design and keep the drawing
+consistent with your code.
+
+#### Now read the diagram relationship by relationship
+
+1. **`ParkingLot` and `ParkingFloor`**
+
+   The lot keeps a list of floors. It asks floors for their spots when it
+   needs to find availability. A single building can have many floors.
+
+2. **`ParkingFloor` and `ParkingSpot`**
+
+   A floor keeps the spots on that floor. This is a whole/part relationship:
+   when we talk about a floor's layout, its spots are the parts of that
+   layout. Each spot also remembers its `floorId`.
+
+3. **`ParkingSpot` and `Vehicle`**
+
+   A spot has zero or one current occupant. The vehicle is not permanently a
+   child of the spot: it is present only while parked. `ParkingSpot` owns the
+   rules for whether a vehicle fits and whether it can be parked or released.
+
+4. **`ParkingLot` and `Ticket`**
+
+   The lot keeps ticket history in a map, indexed by ticket ID. Tickets are
+   not thrown away at exit; a closed ticket still records what happened.
+
+5. **`Ticket`, `Vehicle`, and `ParkingSpot`**
+
+   A ticket remembers the vehicle and stores `spotId` and `floorId`. At exit,
+   those IDs lead back to the exact spot that was assigned at entry. The lot
+   must not run the spot-finder again at exit: that could select and free a
+   different car's space.
+
+   In code, `Ticket` has a vehicle object but only string IDs for its spot and
+   floor. UML draws the spot relationship to explain the real-world link; the
+   label `spotId reference` reminds us that the code stores an ID, not a
+   direct `ParkingSpot` object.
+
+6. **`Ticket` and `Payment`**
+
+   One ticket may have zero or many payment attempts. A failed payment is
+   still recorded. A later successful attempt can close the same ticket.
+   That is why ticket state (`ACTIVE`/`CLOSED`) and payment state
+   (`FAILED`/`SUCCESS`) are separate.
+
+7. **The caller and `ParkingLot`**
+
+   The caller could be a gate controller, kiosk, or web API. It calls
+   `ParkingLot`; the caller does not choose spaces, calculate prices, or own
+   ticket state. This project leaves those outer adapters out to keep the core
+   flow small.
+
+8. **`ParkingLot` and the three helper contracts**
+
+   The lot uses a spot strategy, a fee strategy, and a payment processor. It
+   tells each helper *what job* it needs done, without needing to know every
+   internal step.
+
+9. **Vehicle inheritance**
+
+   `Motorcycle`, `Car`, and `Truck` are specialized `Vehicle` classes. They
+   share plate/type validation but set their own vehicle type.
+
+#### Are these interfaces real JavaScript classes?
+
+No. `SpotAllocationStrategy`, `FeeStrategy`, and `PaymentProcessor` are
+contracts shown in UML, not classes in the JavaScript code. JavaScript does
+not have a built-in `interface` keyword. The concrete helpers simply provide
+the expected methods:
+
+- The spot finder has `findSpot(floors, vehicle)`.
+- The fee calculator has `calculateFee(ticket, exitAt)`.
+- The payment helper has `process(amountCents, method)`.
+
+`ParkingLot` checks for these methods when the helpers are supplied. This is
+called duck typing: if an object has the method the lot needs, the lot can use
+it. The dotted UML arrows mean “this class fulfills this contract”; they do
+not mean JavaScript inheritance.
+
+#### What does this diagram not mean?
+
+- It does not show every constructor, validation error, or line of code.
+- It does not model physical gate hardware or its controller.
+- It does not mean the payment processor owns a bank account or stores card
+  details.
+- It does not promise that this in-memory design is safe across many servers.
+
+An interview class diagram should show important responsibilities and
+relationships. Keep it readable; do not draw every getter/setter.
+
+### Sequence diagram 1: a vehicle enters
+
+A sequence diagram reads from **top to bottom**. Each vertical column is one
+participant. A horizontal arrow means “this participant sends a request to
+that participant.”
 
 ```mermaid
 sequenceDiagram
   actor Driver
-  participant Gate as ExitGate
   participant Lot as ParkingLot
-  participant Fees as FeeStrategy
-  participant Pay as PaymentProcessor
+  participant Allocator as BestFitSpotAllocationStrategy
+  participant Floor as ParkingFloor
   participant Spot as ParkingSpot
+  participant Ticket
 
-  Driver->>Gate: processExit(ticketId, method)
-  Gate->>Lot: unpark(ticketId, method)
-  Lot->>Fees: calculateFee(ticket, exitTime)
-  Fees-->>Lot: feeCents
-  opt fee is greater than zero
-    Lot->>Pay: process(feeCents, method)
-    Pay-->>Lot: Payment
+  Driver->>Lot: park(vehicle)
+  Lot->>Lot: validate Vehicle
+  Lot->>Allocator: findSpot(floors, vehicle)
+  loop Try preferred spot types, then floors
+    Allocator->>Floor: getSpots()
+    Floor-->>Allocator: list of spot references
+    Note over Allocator,Spot: Choose first available spot of preferred type
   end
-  alt payment succeeds or fee is zero
-    Lot->>Spot: release(vehicle)
-    Lot-->>Driver: receipt
-  else payment fails
-    Lot-->>Driver: PaymentFailedError
+  Allocator-->>Lot: selected spot (or null)
+  alt no compatible free spot
+    Lot-->>Driver: ParkingFullError
+  else a compatible spot is found
+    Lot->>Lot: verify spot belongs to lot, is free, and fits
+    Lot->>Lot: generate ticket ID and read clock
+    Lot->>Ticket: create ACTIVE ticket
+    Lot->>Spot: park(vehicle)
+    Spot-->>Lot: vehicle is now occupant
+    Lot->>Lot: save ticket in ticket map
+    Lot-->>Driver: Ticket
   end
 ```
 
-## Code map
+#### Explain the entry diagram like an interviewer
 
-| Area | Responsibility |
-| --- | --- |
-| `src/domain/` | Vehicle, floor, spot, ticket, payment, enums, and domain errors |
-| `src/strategies/` | Best-fit spot allocation and hourly fee calculation |
-| `src/services/` | Payment processor abstraction and demo implementation |
-| `src/gates/` | Entry/exit adapters that delegate to the lot |
-| `src/parking-lot.js` | Coordinates operations and enforces the lifecycle |
-| `test/parking-lot.test.js` | Behavior-focused tests, including failure paths |
+1. The caller asks the lot for a ticket. In a real app, a gate controller or
+   API could be that caller.
+2. The lot validates the vehicle and calls the allocation strategy.
+3. The best-fit strategy tries the vehicle's preferred spot types. For a car,
+   it looks for compact before large.
+4. The strategy reads spots from each floor and returns a candidate, or
+   `null`.
+5. The lot checks the candidate again. This is a safety check: even a
+   replaceable strategy must not be allowed to return an occupied spot, an
+   incompatible spot, or a spot from another lot.
+6. The lot creates a ticket, parks the vehicle, stores the ticket, and returns
+   it to the caller.
+7. If no compatible spot exists, the flow stops with `ParkingFullError`.
+   No ticket is stored and no spot changes.
 
-## Design choices to explain in an interview
+The strategy checks in deterministic order. If there are `S` total spots,
+the worst-case search time is `O(S)`. A later optimization could keep free
+spots in sets grouped by spot type and floor.
 
-- **Encapsulation:** only `ParkingSpot` changes its occupant; only `Ticket` closes itself. `ParkingLot` coordinates, rather than exposing mutable maps.
-- **Strategy pattern:** allocation and pricing can change independently without rewriting the lot. For example, add nearest-gate allocation or weekend pricing by implementing the corresponding strategy.
-- **Payment boundary:** the domain depends on `PaymentProcessor`, not a vendor SDK. A real processor can replace the demo implementation.
-- **Best-fit:** motorcycles prefer motorcycle spots, cars prefer compact, and trucks use large spots. If scanning all spots, allocation is `O(S)` per entry for `S` total spots; a type-indexed free-spot structure can reduce lookup time.
-- **Failure safety:** a failed payment does not close the ticket or release the space. The failed attempt remains on the ticket for audit/demo purposes.
-- **In-memory limitation:** this is a single-process model. It is not safe as-is for multiple application instances or durable financial records.
+### Sequence diagram 2: a vehicle exits
 
-## Interview follow-ups
+This diagram includes the important failure path. Payment must succeed before
+the spot is released.
 
-1. **How do you prevent two users from claiming one spot?** In one process the synchronous operation is atomic with respect to the event loop. With a database, claim using a transaction/conditional update or a unique active-occupancy constraint; handle conflicts and retry allocation.
-2. **How would you scale allocation?** Track free spots by floor and type, update indexes on reserve/release, and make the index update part of the same transaction as occupancy.
-3. **How would you persist tickets?** Store tickets, spot occupancy, and payment attempts with explicit state and timestamps. Use idempotency keys for payment/exit retries.
-4. **How do you handle a timeout after charging?** Query/reconcile the provider using an idempotency key before retrying or releasing the spot.
-5. **How do reservations fit?** Add a reservation lifecycle and expiry; reserved capacity must be excluded from normal allocation without allowing expired reservations to block indefinitely.
-6. **What about lost tickets?** Define a policy (identity/plate lookup, maximum fee, or manual override) and log the override; do not silently free a spot.
-7. **What if one vehicle uses multiple spots?** Model a parking allocation as a collection of spots and reserve/release the collection atomically.
-8. **How would you show live availability?** Publish occupancy changes after commit and serve a read model/cache; the database remains authoritative.
+```mermaid
+sequenceDiagram
+  actor Driver
+  participant Lot as ParkingLot
+  participant Fee as HourlyFeeStrategy
+  participant Pay as PaymentProcessor
+  participant Ticket
+  participant Spot as ParkingSpot
 
-## Extend it yourself
+  Driver->>Lot: unpark(ticketId, paymentMethod)
+  Lot->>Lot: look up ticket
+  alt ticket is missing
+    Lot-->>Driver: TicketNotFoundError
+  else ticket is already CLOSED
+    Lot-->>Driver: TicketAlreadyClosedError
+  else ticket is ACTIVE
+    Lot->>Fee: calculateFee(ticket, exitAt)
+    Fee-->>Lot: feeCents
+    alt fee is zero
+      Lot->>Spot: release(ticket.vehicle)
+      Lot->>Ticket: close(exitAt, 0)
+      Lot-->>Driver: null (no payment required; exit allowed)
+    else fee is greater than zero
+      Lot->>Pay: process(feeCents, paymentMethod)
+      Pay-->>Lot: Payment result
+      Lot->>Ticket: addPayment(payment)
+      alt payment FAILED
+        Note over Lot,Spot: Do not close ticket; do not release spot
+        Lot-->>Driver: PaymentFailedError; try again
+      else payment SUCCESS
+        Lot->>Spot: release(ticket.vehicle)
+        Lot->>Ticket: close(exitAt, feeCents)
+        Lot-->>Driver: successful Payment; exit allowed
+      end
+    end
+  end
+```
 
-- Add an `ElectricVehicle` and charger-equipped spots with charging session billing.
-- Add reservations and reservation expiration.
-- Add lost-ticket handling with an explicit audit record.
-- Implement a floor-aware or nearest-entry allocation strategy.
-- Replace `MockPaymentProcessor` with a fake that simulates timeouts and idempotent retries.
-- Add persistence while maintaining the same public domain behavior.
+#### Explain the exit diagram like an interviewer
 
-When presenting this in an interview, start with requirements and assumptions, draw the UML, walk through entry and exit, then discuss failure cases and how the in-memory design changes for a concurrent, persistent system.
+1. The lot finds the ticket and checks that it is still active. Unknown and
+   already-closed tickets stop before payment.
+2. The fee strategy calculates a non-negative integer amount in cents.
+3. If the fee is zero, the lot skips the payment processor, releases the
+   ticket's exact spot, and closes the ticket.
+4. If money is due, the lot asks the payment processor to collect it and
+   records the attempt on the ticket.
+5. If payment fails, the lot throws `PaymentFailedError`. The ticket remains
+   active and the spot remains occupied.
+6. Only after successful payment does the lot release the spot and close the
+   ticket.
 
-## Deep design walkthrough
+**Important interview point:** payment is an external side effect. A real
+processor might charge the customer and then time out before sending a
+response. Production code needs idempotency keys and payment reconciliation;
+it must not blindly retry and charge twice.
 
-This section goes from the prompt to the implementation in the order you can use at a whiteboard.
+### How to draw these diagrams in an interview
 
-### 1. Start by narrowing the problem
+1. Start with the class diagram: entities first (`ParkingLot`, `Floor`,
+   `Spot`, `Vehicle`, `Ticket`, `Payment`).
+2. Add the policy helpers (`SpotAllocationStrategy`, `FeeStrategy`) and
+   payment boundary.
+3. Add multiplicities and explain who owns each piece of state.
+4. Draw the entry sequence. Include the “no spot” branch.
+5. Draw the exit sequence. Include failed payment and duplicate ticket
+   branches.
+6. Point to the invariants: a spot has at most one vehicle, and payment
+   failure cannot free the spot.
 
-Parking lot is intentionally open-ended. Before proposing classes, ask questions and record decisions:
+The diagrams are not decoration. They help the interviewer see that the
+relationships, method responsibilities, and failure behavior all agree.
 
-| Question | This implementation's answer | Why it matters |
-| --- | --- | --- |
-| Which vehicles are supported? | Motorcycle, car, truck | Defines vehicle categories and compatibility. |
-| What spaces exist? | Motorcycle, compact, large | Defines allocation capacity. |
-| Can one vehicle need multiple spaces? | No | Avoids atomic multi-spot allocation in the core exercise. |
-| How are spots selected? | Smallest compatible space, floor order as tie-breaker | Makes allocation deterministic and reduces waste. |
-| How is parking charged? | Per vehicle type, round up by hour after grace period | Defines fee strategy and time boundaries. |
-| When is a spot freed? | After successful payment, or free exit | Avoids letting an unpaid ticket silently release capacity. |
-| Must state survive restart? | No, in-memory only | Keeps the exercise focused; persistence is a scaling extension. |
+## Patterns and ideas, like LEGO
 
-Interview note: do not claim these choices are universal requirements. State them as assumptions and ask the interviewer to correct them.
+Some of these are named design patterns. Some are helpful design ideas. They
+are not all the same kind of thing.
 
-### 2. State the invariants before coding
+### 1. Strategy pattern: swap the helper, keep the manager
 
-An invariant is a condition that must remain true after every successful operation:
+Imagine asking one friend to find a parking spot and another friend to
+calculate the bill. If the rules change, we can give the lot a different
+friend without rebuilding the lot.
 
-1. A spot has at most one current vehicle.
-2. A vehicle is assigned only to a compatible spot.
-3. Every active ticket references the exact occupied spot assigned at entry.
-4. A closed ticket cannot be exited a second time.
-5. A failed payment keeps the ticket active and the spot occupied.
-6. A successful exit closes the ticket and releases exactly its assigned spot.
-7. Ticket IDs and spot IDs are unique within a lot.
-8. Fees are non-negative safe integers measured in cents.
+- `BestFitSpotAllocationStrategy` is the current spot-finding helper.
+- `HourlyFeeStrategy` is the current fee-calculating helper.
+- A future `NearestGateSpotStrategy` could prefer spots near the door.
+- A future `WeekendFeeStrategy` could calculate a different price.
 
-These are why `ParkingSpot` owns its occupied-vehicle state, why `ParkingLot` checks strategy outputs, and why exit does not release a spot before payment succeeds.
+The manager (`ParkingLot`) asks the helper to do its job. It does not need to
+know all the little details of how that helper makes its choice.
 
-### 3. Separate entities, policies, and orchestration
+**Interview words:** “Spot allocation and fee calculation are policies that
+can change independently, so I used the Strategy pattern.”
 
-- **Entities** have identity and lifecycle: `Vehicle`, `ParkingSpot`, `ParkingFloor`, `Ticket`, and `Payment`.
-- **Policies** are replaceable decisions: `SpotAllocationStrategy` and `FeeStrategy`.
-- **Integration boundary** isolates an external effect: `PaymentProcessor`.
-- **Orchestration** coordinates a use case: `ParkingLot.park()` and `ParkingLot.unpark()`.
-- **Adapters** expose domain use cases at the physical boundary: `EntryGate` and `ExitGate`.
+### 2. Dependency injection: give the manager its tools
 
-The gate classes intentionally remain thin. A physical gate controller, plate reader, display, or kiosk should call the use case rather than own ticket/fee rules itself.
+Instead of the manager building every tool itself, we hand it the helpers
+when we create the lot:
 
-### 4. Responsibility-by-responsibility code reading guide
+```js
+const lot = new ParkingLot({
+  floors,
+  spotAllocationStrategy: new BestFitSpotAllocationStrategy(),
+  feeStrategy: new HourlyFeeStrategy(),
+  paymentProcessor: new MockPaymentProcessor(),
+});
+```
 
-Read these files in this order:
+It is like giving a child a pencil, paper, and crayons before asking them to
+draw. We can hand the lot a pretend payment machine in tests and a real
+payment connection in a real app.
 
-1. [`src/domain/enums.js`](./src/domain/enums.js) — finite sets of vehicle, spot, ticket, and payment states.
-2. [`src/domain/vehicle.js`](./src/domain/vehicle.js) — common plate/type validation and concrete vehicle constructors.
-3. [`src/domain/parking-spot.js`](./src/domain/parking-spot.js) — fit rules plus guarded occupy/release transitions.
-4. [`src/domain/parking-floor.js`](./src/domain/parking-floor.js) — owns a validated list of spots and reports floor availability.
-5. [`src/domain/ticket.js`](./src/domain/ticket.js) — immutable entry identity plus active/closed lifecycle and payment-attempt history.
-6. [`src/strategies/spot-allocation-strategy.js`](./src/strategies/spot-allocation-strategy.js) — allocation policy contract and best-fit implementation.
-7. [`src/strategies/fee-strategy.js`](./src/strategies/fee-strategy.js) — fee policy contract and hourly pricing implementation.
-8. [`src/services/payment-processor.js`](./src/services/payment-processor.js) — payment contract and a controllable demo/test implementation.
-9. [`src/parking-lot.js`](./src/parking-lot.js) — composition root for the use cases, entity registry, validations, and state transitions.
-10. [`src/gates/entry-gate.js`](./src/gates/entry-gate.js) and [`src/gates/exit-gate.js`](./src/gates/exit-gate.js) — small adapters.
-11. [`test/parking-lot.test.js`](./test/parking-lot.test.js) — examples of the invariants expressed as tests.
+**Interview words:** “Dependencies are injected, so policies and external
+services are replaceable and easy to test.”
 
-#### Why are spots private inside a floor?
+### 3. Payment boundary / adapter: use one familiar plug
 
-`ParkingFloor` returns a copy of its spot array. Callers may inspect the spots, but cannot push/remove spots by mutating the array they received. Each spot also keeps its occupant in a private field, so callers cannot bypass `park()` and `release()` checks.
+The lot talks to a `PaymentProcessor` using one simple request:
+“Please collect this many cents using this method.”
 
-#### Why is the ticket ID stored separately from the spot?
+The real payment company may have complicated rules, but those details should
+stay behind this plug. The example uses `MockPaymentProcessor`, which pretends
+to take payment.
 
-The printed/QR ticket is a stable claim/check-in identifier; the assigned spot is an internal allocation detail. The ticket captures its spot and floor IDs at entry so the exit path does not rerun allocation and accidentally free another vehicle's space.
+**Interview words:** “The payment integration is behind an interface so
+vendor-specific code does not leak into the parking domain.”
 
-#### Why have both gate classes and `ParkingLot`?
+### 4. Encapsulation: the spot has a gatekeeper
 
-`ParkingLot` contains the use-case rules. `EntryGate` and `ExitGate` stand in for entry/exit devices and delegate to the lot. This lets a future mobile app or kiosk call the same application behavior without duplicating pricing or occupancy logic. If the exercise needs no physical boundary, the gate wrappers can be omitted without changing the domain.
+The spot keeps its occupied state private. A caller cannot just write
+“this spot is free” whenever it wants. It must ask the spot to `park()` or
+`release()`, and the spot checks whether the request is allowed.
 
-### 5. Entry algorithm, step by step
+**Interview words:** “Entities protect their own invariants through methods.”
 
-For `S` total spots and `F` floors:
+### 5. Composition: build the garage with LEGO pieces
 
-1. `ParkingLot.park(vehicle)` verifies it received a `Vehicle`.
-2. It asks the allocation strategy for a spot.
-3. `BestFitSpotAllocationStrategy` iterates the vehicle's ordered spot preference (at most three types); for each type, it scans floors and each floor's spots until it finds a free match.
-4. The lot verifies the selected spot belongs to this lot, is free, and fits the vehicle. This protects the invariant even if a custom strategy has a bug.
-5. It generates an ID and creates an active `Ticket` with the current time.
-6. It occupies the spot, stores the ticket in history, and returns it.
+A parking lot **has** floors. A floor **has** spots. The lot **has** a fee
+helper and a spot-finding helper.
 
-The current strategy is `O(S)` worst-case time and `O(1)` extra space (not counting the returned ticket). It optimizes space fit, not walking distance. Floor and spot iteration order determines tie-breaking.
+We combine small pieces instead of making one enormous class that does every
+job.
 
-If there is no compatible free spot, the operation throws `ParkingFullError`. It does not create a ticket or mutate occupancy. “Full” here means no compatible spot for this vehicle, even if an incompatible type of space remains vacant.
+**Interview words:** “The design favors composition over inheritance.”
 
-### 6. Exit algorithm and failure ordering
+### Is there a Singleton?
 
-`ParkingLot.unpark(ticketId, paymentMethod)` follows this order:
+No. A Singleton would try to allow only one `ParkingLot` object in the whole
+program. But a real company can own many garages, and tests need to make
+separate pretend garages. So we can create multiple lots:
 
-1. Resolve the ticket; missing IDs produce `TicketNotFoundError`.
-2. Require `ACTIVE`; duplicate exits produce `TicketAlreadyClosedError`.
-3. Read the exit time and ask the fee strategy for the amount.
-4. Validate that the fee is a non-negative integer number of cents.
-5. If the fee is nonzero, call the payment processor and verify the returned payment amount.
-6. Record the attempt on the ticket. If it failed, throw `PaymentFailedError` now. The ticket is still active and the spot is still occupied.
-7. Find the ticket's exact spot, release its vehicle, close the ticket with the exit time and final fee, and return the payment.
+```js
+const downtownLot = new ParkingLot({ name: 'Downtown', floors: [] });
+const airportLot = new ParkingLot({ name: 'Airport', floors: [] });
+```
 
-For a zero fee the processor is skipped and `unpark()` returns `null`. The ticket still closes and the spot is released. An invalid payment method is therefore irrelevant for a free exit; a nonzero exit validates it through the processor.
+Also, Node.js remembering a loaded file after `require()` is module caching.
+That is not the Singleton pattern for `ParkingLot`.
 
-The payment boundary needs extra care in a real system. A processor timeout is ambiguous: the provider may have charged even though the application did not receive confirmation. Do not retry with a new payment blindly. Use a provider idempotency key and reconciliation/status lookup, then release the spot only after a definitive success (or apply a documented manual override).
+### Are Factory or Observer patterns used?
 
-### 7. Fee calculation examples
+No. We do not need them for the current rules. A factory could be useful if
+vehicle creation became complicated. An observer could notify displays when
+availability changes. We should add patterns when they solve a real problem,
+not just to collect pattern names.
 
-Default hourly rates are 200 cents for a motorcycle, 500 for a car, and 1,000 for a truck. `HourlyFeeStrategy` accepts alternative rates and a grace period.
+## Reading the code
 
-With no grace period, a car's examples are:
+Read in this order; each file introduces a small piece used by the next one.
 
-| Stay duration | Billable hours | Fee |
+1. [`src/domain/enums.js`](./src/domain/enums.js) — the allowed names for
+   vehicle types, spot types, ticket states, and payment states.
+2. [`src/domain/vehicle.js`](./src/domain/vehicle.js) — creates a motorcycle,
+   car, or truck and remembers its number plate.
+3. [`src/domain/parking-spot.js`](./src/domain/parking-spot.js) — decides
+   which vehicles fit and guards parking/unparking.
+4. [`src/domain/parking-floor.js`](./src/domain/parking-floor.js) — keeps the
+   spots on one floor and counts free ones.
+5. [`src/domain/ticket.js`](./src/domain/ticket.js) — remembers the parking
+   visit and whether it is still active.
+6. [`src/strategies/spot-allocation-strategy.js`](./src/strategies/spot-allocation-strategy.js)
+   — finds a suitable free spot.
+7. [`src/strategies/fee-strategy.js`](./src/strategies/fee-strategy.js) —
+   calculates the parking price.
+8. [`src/services/payment-processor.js`](./src/services/payment-processor.js)
+   — pretends to collect the money.
+9. [`src/parking-lot.js`](./src/parking-lot.js) — coordinates the arrival and
+   departure stories.
+10. [`src/demo.js`](./src/demo.js) — watch the whole story run.
+11. [`test/parking-lot.test.js`](./test/parking-lot.test.js) — see little
+    checks that make sure the rules keep working.
+
+## How much does parking cost?
+
+Money is stored as whole cents, not decimal dollars. That avoids tiny rounding
+mistakes computers can make with decimal numbers.
+
+The default car price is 500 cents per hour. We round up:
+
+| Car stays for | Hours we charge | Price |
 | --- | ---: | ---: |
 | 0 minutes | 0 | 0 cents |
 | 1 minute | 1 | 500 cents |
 | 60 minutes | 1 | 500 cents |
 | 61 minutes | 2 | 1,000 cents |
 
-With a 15-minute grace period:
+If the grace period is 15 minutes, the first 15 minutes are free. After that,
+we round up the remaining time. For example, 16 minutes total means one
+billable hour.
 
-| Stay duration | Time after grace | Billable hours | Fee |
-| --- | ---: | ---: | ---: |
-| 15 minutes | 0 minutes | 0 | 0 cents |
-| 16 minutes | 1 minute | 1 | 500 cents |
-| 75 minutes | 60 minutes | 1 | 500 cents |
-| 76 minutes | 61 minutes | 2 | 1,000 cents |
+To customize prices, pass the rates first and the grace period second:
 
-The exact boundaries matter. The formula is `ceil((elapsed - grace) / 1 hour)` when elapsed is greater than grace; otherwise it is zero. Store money in integer cents, not binary floating-point dollars.
-
-### 8. State model
-
-Ticket state is intentionally small:
-
-```text
-                successful payment / free exit
-ACTIVE ----------------------------------------------> CLOSED
-  |
-  +-- failed payment --> ACTIVE (attempt recorded; spot remains occupied)
+```js
+const rates = { MOTORCYCLE: 200, CAR: 500, TRUCK: 1000 };
+const feeStrategy = new HourlyFeeStrategy(rates, 15);
 ```
 
-Payment attempts separately have `SUCCESS` or `FAILED` status. Ticket state and payment state should not be collapsed into one enum: a ticket can remain active after one or more failed attempts and later close after success.
+The calculation lives in `HourlyFeeStrategy`, not in the caller or the vehicle.
+That way, the price rule has one home.
 
-### 9. Patterns: use them for a reason
+## Rules the program promises to keep
 
-- **Strategy:** `SpotAllocationStrategy` and `FeeStrategy` encapsulate decisions that vary independently. Add an implementation when behavior changes; do not make `ParkingLot` a large collection of `if (strategyName === ...)` branches.
-- **Dependency injection:** `ParkingLot` receives strategies, payment processor, clock, and ID generator. Production defaults keep usage simple; tests substitute deterministic dependencies.
-- **Adapter/boundary:** `PaymentProcessor` stops vendor SDK types and network-specific behavior from leaking into domain entities.
-- **Composition over inheritance:** a lot has a fee strategy and allocation strategy. New pricing behavior does not require making a subclass of the entire lot.
-- **Encapsulation:** spot and ticket transitions occur through methods rather than direct edits to their internal state.
+Think of these as promises the manager must never break:
 
-JavaScript does not enforce the Strategy/PaymentProcessor base classes as compile-time interfaces. The base methods throw to make missing implementations fail explicitly, and `ParkingLot` validates required method shapes at construction.
+1. Two vehicles cannot use the same spot at the same time.
+2. A vehicle only goes in a spot that fits it.
+3. A ticket remembers the exact spot used at entry.
+4. A closed ticket cannot be used to leave a second time.
+5. If payment fails, the ticket stays open and the spot stays occupied.
+6. If payment succeeds, the ticket closes and its spot becomes free.
+7. Each parking ticket has its own ID.
 
-### 10. Tests and what each one protects
+In engineering, these promises are called **invariants**. The tests check
+that the program keeps them.
 
-Run `npm test` from this folder. The tests cover:
+## A few bigger-kid interview answers
 
-- smallest suitable spot and plate normalization;
-- vehicle/spot fit rules;
-- no compatible capacity without partial state changes;
-- rejection of a strategy returning a spot from outside the lot;
-- rounded-up billing and successful spot release;
-- rejection of invalid fee output before payment or release;
-- free grace-period exit without calling payment;
-- failed payment recorded without closing/releasing;
-- unknown ticket and repeated exit errors;
-- exit time earlier than entry.
+After you understand the story, these are the grown-up words to use in an
+interview:
 
-The clock and ID generators make behavior repeatable: tests do not sleep or depend on real wall-clock time. The mock processor can force failures to check state-transition guarantees.
+**What if no spot fits?** The lot throws `ParkingFullError`. “Full” means no
+compatible free spot, even if some other kind of spot is empty.
 
-### 11. What changes in a production / distributed design?
+**How fast is spot finding?** It may look at every spot once. If there are
+`S` spots, the worst case is `O(S)` time and `O(1)` extra space.
 
-The current code is a learning model, not an actual garage controller or financial system:
+**Why does the ticket store a spot ID?** At exit, we must free the original
+spot. We must not search for a new spot and accidentally free somebody
+else's space.
 
-- **Persistence:** use a database for spots, occupancy, tickets, and payment attempts. Store timestamps in UTC and define retention/audit requirements.
-- **Concurrency:** an in-memory `isAvailable` check is not sufficient across processes. Claim the spot transactionally with a conditional update such as “update only if currently free,” or use a unique active-occupancy constraint. If the claim loses a race, try another candidate.
-- **Consistency:** keep the durable spot claim and ticket creation in one transaction. If a separate payment service is involved, use explicit pending/confirmed states and an outbox/reconciliation workflow rather than assuming a database transaction can include an external charge.
-- **Idempotency:** repeated entry/exit requests need request IDs or idempotency keys so retries cannot create duplicate tickets or charges.
-- **Allocation indexes:** maintain queues/sets of free spots per type/floor and update them atomically with occupancy; otherwise the index may advertise unavailable spaces.
-- **Multiple facilities:** make lot/floor/spot identity globally unique or scoped by facility; avoid looking up a ticket in the wrong garage.
-- **Observability:** record structured events for ticket issue, payment attempt, successful exit, failed payment, manual override, and occupancy changes.
-- **Hardware:** gate sensors and plate readers can fail or emit duplicate events. Separate physical-device event handling from core parking commands and make commands idempotent.
-- **Money/payment security:** never store card numbers in this domain model. Delegate payment credentials to a compliant payment provider and store provider references/status only.
+**Why is the payment failure case important?** The system must not mark the
+car as gone if payment did not succeed. The failed attempt is saved, the
+ticket stays active, and the spot stays taken.
 
-### 12. Suggested interview talk track (about 5 minutes)
+**Can two servers safely use this code at once?** Not as written. The example
+keeps everything in one process. A real multi-server system needs a database
+transaction or conditional update so two servers cannot both claim one
+space.
 
-1. “I’ll clarify vehicle types, spot-fit rules, pricing, and whether state must persist.”
-2. List the assumptions and core invariants.
-3. Draw the entities and associations, then identify allocation and fee policies as strategies.
-4. Walk through entry; call out best-fit and the no-space behavior.
-5. Walk through exit; emphasize failed payment does not close the ticket or free the spot.
-6. State the `O(S)` scan cost and a type-indexed optimization.
-7. Close with the database transaction/idempotency changes needed for multiple servers and real payments.
+**What if a payment request times out?** We may not know whether the bank
+took the money. A real system needs an idempotency key and a way to check the
+payment result before trying again.
 
-The interviewer is usually testing your ability to surface hidden requirements, protect invariants, and explain trade-offs—not how many classes you can name.
+## Do I need to write all this code in an interview?
 
-### 13. Practice extensions
+**Usually, no.** This repository is a complete learning project. It includes
+separate files, validations, injectable clocks and ID generators, payment
+classes, and tests. In a timed interview, the interviewer is usually more
+interested in your design and the important behavior than in watching you
+type every supporting line.
 
-Try each extension by writing a failing test first:
+Do ask what level of implementation they expect. If they say “just design it,”
+focus on requirements, UML, APIs, and trade-offs. If they say “implement the
+core,” write the main classes and flows below. If it is a take-home project,
+then a fuller implementation and tests are normally appropriate.
 
-1. Add a `Reservation` with `HELD`, `CONFIRMED`, `EXPIRED`, and `CANCELLED` states. Decide when its spot becomes unavailable.
-2. Add charger-equipped spots and an EV charging-session fee strategy.
-3. Add a lost-ticket flow. Define identity checks, maximum-charge policy, operator authorization, and audit history.
-4. Add a `NearestEntrySpotAllocationStrategy`. Define how distance is represented and how ties are broken.
-5. Add a multi-spot allocation for a large vehicle. Make claim/release all-or-nothing.
-6. Add a persistence adapter and a test for concurrent attempts to claim one spot.
-7. Add payment timeout simulation. Represent “unknown/pending” separately from failed; reconcile before allowing another charge.
+### A practical 45-minute plan
+
+| Time | What to do |
+| --- | --- |
+| 0–5 min | Ask about vehicle types, spot sizes, billing, reservations, and scale. State assumptions. |
+| 5–12 min | Draw the class diagram. Explain the important relationships and invariants. |
+| 12–17 min | Draw entry and exit sequence diagrams, including no-space and failed-payment cases. |
+| 17–35 min | Implement the core entities and `park` / `unpark` flows. Keep the code small. |
+| 35–45 min | Walk through edge cases, complexity, concurrency, and tests. |
+
+Use the time as a guide, not a stopwatch. If the interviewer gives you 30 or
+60 minutes, adjust the depth and ask which part they want you to code.
+
+### The two pieces of logic you should be able to write
+
+This is **interview pseudocode**, not another file to run. It leaves out
+constructor validation and the details of generating IDs so you can focus on
+the important decisions:
+
+```text
+park(vehicle):
+    spot = spotFinder.findSpot(floors, vehicle)
+    if spot does not exist:
+        report "no compatible space"
+
+    ticket = new Ticket(vehicle, spot, currentTime)
+    spot.park(vehicle)
+    tickets[ticket.id] = ticket
+    return ticket
+```
+
+```text
+unpark(ticketId, paymentMethod):
+    ticket = tickets[ticketId]
+    if ticket does not exist or is already closed:
+        reject the request
+
+    fee = feeCalculator.calculate(ticket, currentTime)
+    if fee > 0:
+        payment = paymentProcessor.pay(fee, paymentMethod)
+        if payment failed:
+            keep ticket active and keep spot occupied
+            reject the exit
+
+    spot = find the exact spot recorded on the ticket
+    spot.release(ticket.vehicle)
+    ticket.close(currentTime, fee)
+```
+
+When coding, say what each part protects:
+
+- The spot finder never invents capacity: it returns a compatible free spot or
+  nothing.
+- A ticket records the spot selected at entry, so exit frees that same spot.
+- Failed payment does not close the ticket or free the spot.
+- Repeating an exit does not close the same ticket twice.
+
+### What to implement, and what to explain
+
+**Usually implement these first:**
+
+1. The vehicle and spot types, with a clear compatibility rule.
+2. `ParkingSpot.park()` and `ParkingSpot.release()`.
+3. A spot-finding method that prefers the smallest suitable spot.
+4. A ticket with entry time and active/closed state.
+5. `ParkingLot.park()` and `ParkingLot.unpark()`.
+6. Fee calculation and the rule that failed payment keeps the spot occupied.
+
+**Usually explain rather than fully code unless asked:**
+
+- Every custom error class and every input validation.
+- A separate file and export for every class.
+- A real bank/payment SDK integration.
+- A database, migrations, caches, and distributed locks.
+- Every single test case and the demo application.
+
+Still mention how you would handle these. For example: “In production, I’d
+claim a spot using a database transaction so two servers cannot reserve it at
+the same time.”
+
+### How to keep interview code small without making it careless
+
+- Start with one `ParkingLot` class and small `Vehicle`, `ParkingSpot`, and
+  `Ticket` models. Add a separate strategy only when the policy can vary.
+- Write the happy path first, then add the two important failures: no
+  compatible spot and failed payment.
+- Keep money in integer cents.
+- Keep the spot-allocation and fee rules in named methods so they are easy to
+  replace or discuss.
+- Do not write getters, setters, or a class for every noun if they add no
+  behavior.
+- Do not remove the key invariants just to save typing.
+
+The best interview answer is not “I typed the whole repository.” It is “I
+clarified the rules, chose a design, implemented the core flow, and explained
+how I would make it safe and scalable.”
+
+## What this small lesson does not do
+
+The code is a learning example, not a finished real-world garage:
+
+- It forgets everything when the program stops.
+- It does not control real gates, cameras, or sensors.
+- It does not reserve spots ahead of time.
+- Its payment machine does not take real money.
+- It is not safe for multiple app servers trying to park cars at once.
+
+These are good interview follow-up questions. For example, a real version
+would save spots and tickets in a database, make a spot claim atomic, and
+protect payment retries from charging twice.
+
+## Try a small change
+
+After the current story makes sense, try one of these:
+
+- Add a bicycle and decide which spaces can fit it.
+- Add a rule that lets motorcycles share one large spot.
+- Add an electric-car spot with a charger.
+- Add a reservation ticket that expires after 10 minutes.
+- Make a new strategy that prefers spaces near the entrance.
+
+Start by writing a test that describes the new rule. Then make the smallest
+code change that makes the test pass.
+
+## A short interview story to remember
+
+“A driver enters. The lot asks a strategy to find a compatible free spot and
+creates a ticket. At exit, the lot checks that ticket, calculates a fee, and
+asks a payment processor to collect it. Only after successful payment does it
+close the ticket and free the exact spot. Spot selection and fee calculation
+are strategies, which can be swapped without rewriting the lot. In
+production, I would persist state and claim spots atomically so multiple
+servers cannot assign the same space.”

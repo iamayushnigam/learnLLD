@@ -30,10 +30,6 @@ class ParkingSpot {
     return this.#currentVehicle === null;
   }
 
-  get currentVehicle() {
-    return this.#currentVehicle;
-  }
-
   canFit(vehicle) {
     return Boolean(vehicle && fitByVehicleType[vehicle.type]?.includes(this.type));
   }

@@ -1,0 +1,14 @@
+{
+  "name": "learnlld-tic-tac-toe",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Beginner-friendly Tic Tac Toe LLD interview exercise",
+  "scripts": {
+    "start": "node src/demo.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

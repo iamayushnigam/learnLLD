@@ -1,7 +1,5 @@
 const {
   Car,
-  EntryGate,
-  ExitGate,
   HourlyFeeStrategy,
   MockPaymentProcessor,
   ParkingFloor,
@@ -28,14 +26,12 @@ const parkingLot = new ParkingLot({
   clock: () => now,
   idGenerator: () => `TICKET-${nextId++}`,
 });
-const entryGate = new EntryGate('ENTRY-1', parkingLot);
-const exitGate = new ExitGate('EXIT-1', parkingLot);
 
-const ticket = entryGate.issueTicket(new Car('ABC-123'));
+const ticket = parkingLot.park(new Car('ABC-123'));
 console.log(`Ticket ${ticket.id}: ${ticket.vehicle.licensePlate} parked at ${ticket.spotId}`);
 console.log('Availability after entry:', parkingLot.getAvailability());
 
 now = new Date('2026-01-15T11:10:00.000Z');
-const payment = exitGate.processExit(ticket.id, 'CARD');
+const payment = parkingLot.unpark(ticket.id, 'CARD');
 console.log(`Payment: ${payment.amountCents} cents via ${payment.method}`);
 console.log('Availability after exit:', parkingLot.getAvailability());

@@ -7,15 +7,8 @@ const defaultHourlyRatesCents = Object.freeze({
   [VehicleType.TRUCK]: 1000,
 });
 
-class FeeStrategy {
-  calculateFee() {
-    throw new Error('FeeStrategy.calculateFee must be implemented');
-  }
-}
-
-class HourlyFeeStrategy extends FeeStrategy {
-  constructor({ hourlyRatesCents = defaultHourlyRatesCents, graceMinutes = 0 } = {}) {
-    super();
+class HourlyFeeStrategy {
+  constructor(hourlyRatesCents = defaultHourlyRatesCents, graceMinutes = 0) {
     if (!Number.isSafeInteger(graceMinutes) || graceMinutes < 0) {
       throw new ValidationError('Grace period must be a non-negative integer number of minutes');
     }
@@ -51,4 +44,4 @@ class HourlyFeeStrategy extends FeeStrategy {
   }
 }
 
-module.exports = { FeeStrategy, HourlyFeeStrategy };
+module.exports = { HourlyFeeStrategy };

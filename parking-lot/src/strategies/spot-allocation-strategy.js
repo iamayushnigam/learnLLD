@@ -7,13 +7,7 @@ const spotPreference = Object.freeze({
   [VehicleType.TRUCK]: [SpotType.LARGE],
 });
 
-class SpotAllocationStrategy {
-  findSpot() {
-    throw new Error('SpotAllocationStrategy.findSpot must be implemented');
-  }
-}
-
-class BestFitSpotAllocationStrategy extends SpotAllocationStrategy {
+class BestFitSpotAllocationStrategy {
   findSpot(floors, vehicle) {
     const preference = spotPreference[vehicle?.type];
     if (!preference) {
@@ -33,4 +27,4 @@ class BestFitSpotAllocationStrategy extends SpotAllocationStrategy {
   }
 }
 
-module.exports = { BestFitSpotAllocationStrategy, SpotAllocationStrategy };
+module.exports = { BestFitSpotAllocationStrategy };

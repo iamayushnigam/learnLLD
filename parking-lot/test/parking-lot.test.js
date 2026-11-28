@@ -30,7 +30,7 @@ function createLot({
   shouldSucceed = () => true,
   startAt = '2026-01-01T10:00:00.000Z',
   spotAllocationStrategy = new BestFitSpotAllocationStrategy(),
-  feeStrategy = new HourlyFeeStrategy({ hourlyRatesCents: rates, graceMinutes }),
+  feeStrategy = new HourlyFeeStrategy(rates, graceMinutes),
 } = {}) {
   let now = new Date(startAt);
   let id = 0;
