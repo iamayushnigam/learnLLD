@@ -3,7 +3,7 @@ const {
   PaymentStatus,
   SeatType,
   ShowSeatStatus,
-} = require('./domain/constants');
+} = require('./domain/enums');
 const errors = require('./domain/errors');
 const { Booking } = require('./domain/booking');
 const { Movie } = require('./domain/movie');

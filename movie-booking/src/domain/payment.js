@@ -1,4 +1,4 @@
-const { PaymentStatus } = require('./constants');
+const { PaymentStatus } = require('./enums');
 const { ValidationError } = require('./errors');
 
 class Payment {

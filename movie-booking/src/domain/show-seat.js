@@ -1,4 +1,4 @@
-const { ShowSeatStatus } = require('./constants');
+const { ShowSeatStatus } = require('./enums');
 const { SeatHoldExpiredError, SeatUnavailableError, ValidationError } = require('./errors');
 
 class ShowSeat {

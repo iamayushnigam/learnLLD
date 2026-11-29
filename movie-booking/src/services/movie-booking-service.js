@@ -1,4 +1,4 @@
-const { BookingStatus, PaymentStatus } = require('../domain/constants');
+const { BookingStatus, PaymentStatus } = require('../domain/enums');
 const {
   BookingExpiredError,
   BookingNotFoundError,

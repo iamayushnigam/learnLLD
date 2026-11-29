@@ -259,7 +259,7 @@ classDiagram
 - **`MovieBookingRepository` is a contract.** JavaScript has no built-in interface keyword; any object that provides the required methods can be injected. `InMemoryMovieBookingRepository` is the current implementation.
 - **`PaymentProcessor` and `BookingIdGenerator` are also contracts.** We can replace the mock payment processor and sequential ids without rewriting booking rules.
 - **`*--` means ownership/composition.** A screen owns its seat layout; a show owns its own seat inventory. **`-->` means a reference.** **`..>` means a temporary use.** **`..|>` means implementation of a contract.**
-- The enum-looking types are frozen JavaScript objects from `src/domain/constants.js`, not classes.
+- The enum-like types are frozen JavaScript objects from `src/domain/enums.js`; JavaScript does not have a native `enum` keyword.
 
 ## Sequence diagram: hold seats
 
@@ -500,7 +500,7 @@ Let `S` be the number of seats in a screen and `K` the number selected by a cust
 
 | Path | Responsibility |
 | --- | --- |
-| `src/domain/constants.js` | Seat, booking, and payment states. |
+| `src/domain/enums.js` | Seat, booking, and payment states. |
 | `src/domain/movie.js`, `theater.js`, `screen.js`, `seat.js` | Catalog entities. |
 | `src/domain/show.js`, `show-seat.js` | Showtime and per-show seat inventory/locking rules. |
 | `src/domain/booking.js`, `payment.js`, `errors.js` | Booking/payment state and domain errors. |

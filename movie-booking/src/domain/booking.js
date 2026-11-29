@@ -1,4 +1,4 @@
-const { BookingStatus } = require('./constants');
+const { BookingStatus } = require('./enums');
 const { InvalidBookingStateError, ValidationError } = require('./errors');
 
 class Booking {

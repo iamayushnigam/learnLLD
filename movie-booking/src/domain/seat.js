@@ -1,4 +1,4 @@
-const { SeatType } = require('./constants');
+const { SeatType } = require('./enums');
 const { ValidationError } = require('./errors');
 
 class Seat {
