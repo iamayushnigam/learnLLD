@@ -21,3 +21,23 @@ cd tic-tac-toe
 npm test
 npm start
 ```
+
+## URL Shortener
+
+An interview-focused URL shortener design with CommonJS JavaScript, detailed class and sequence UML, explanations, tests, and production tradeoffs is in [`url-shortener/`](./url-shortener/).
+
+```bash
+cd url-shortener
+npm test
+npm start
+```
+
+## Movie Booking System
+
+An interview-focused movie ticket booking design with seat holds, booking/payment flows, CommonJS JavaScript, UML diagrams, explanations, tests, and production tradeoffs is in [`movie-booking/`](./movie-booking/).
+
+```bash
+cd movie-booking
+npm test
+npm start
+```

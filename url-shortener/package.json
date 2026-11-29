@@ -1,0 +1,12 @@
+{
+  "name": "learnlld-url-shortener",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Interview-ready URL shortener low-level design in JavaScript",
+  "scripts": {
+    "start": "node src/demo.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" }
+}

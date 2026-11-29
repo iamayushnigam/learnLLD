@@ -1,0 +1,14 @@
+{
+  "name": "learnlld-movie-booking",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Interview-ready movie ticket booking low-level design in JavaScript",
+  "scripts": {
+    "start": "node src/demo.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
