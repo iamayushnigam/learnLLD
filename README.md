@@ -12,6 +12,11 @@ npm test
 npm start
 ```
 
+## LLD Interview Tips
+
+A dedicated deep dive on identifying entities and modeling relationships is in
+[`lld-interview-tips/entity-relationship-modeling/`](./lld-interview-tips/entity-relationship-modeling/).
+
 ## LRU Cache
 
 A beginner-friendly in-memory cache with O(1) get and put operations, using a
