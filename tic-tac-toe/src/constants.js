@@ -1,14 +1,8 @@
-const BOARD_SIZE = 3;
+const { BOARD_SIZE, GameStatus, Mark } = require('./enums');
 
-const MARKS = Object.freeze({
-  X: 'X',
-  O: 'O',
-});
-
-const GameStatus = Object.freeze({
-  IN_PROGRESS: 'IN_PROGRESS',
-  WON: 'WON',
-  DRAW: 'DRAW',
-});
-
-module.exports = { BOARD_SIZE, GameStatus, MARKS };
+module.exports = {
+  BOARD_SIZE,
+  GameStatus,
+  Mark,
+  MARKS: Mark,
+};

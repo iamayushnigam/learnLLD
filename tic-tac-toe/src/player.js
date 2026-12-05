@@ -1,4 +1,4 @@
-const { MARKS } = require('./constants');
+const { Mark } = require('./enums');
 const { ValidationError } = require('./errors');
 
 class Player {
@@ -6,7 +6,7 @@ class Player {
     if (typeof name !== 'string' || name.trim() === '') {
       throw new ValidationError('Player name must be a non-empty string');
     }
-    if (!Object.values(MARKS).includes(mark)) {
+    if (!Object.values(Mark).includes(mark)) {
       throw new ValidationError('Player mark must be X or O');
     }
 

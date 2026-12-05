@@ -1,5 +1,5 @@
 const { Board } = require('./board');
-const { BOARD_SIZE, GameStatus, MARKS } = require('./constants');
+const { BOARD_SIZE, GameStatus, Mark } = require('./enums');
 const { GameOverError, InvalidMoveError, ValidationError } = require('./errors');
 const { Game } = require('./game');
 const { Player } = require('./player');
@@ -11,7 +11,8 @@ module.exports = {
   GameOverError,
   GameStatus,
   InvalidMoveError,
-  MARKS,
+  Mark,
+  MARKS: Mark,
   Player,
   ValidationError,
 };

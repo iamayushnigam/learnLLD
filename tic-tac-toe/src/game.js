@@ -1,4 +1,4 @@
-const { GameStatus, MARKS } = require('./constants');
+const { GameStatus, Mark } = require('./enums');
 const { GameOverError, ValidationError } = require('./errors');
 const { Board } = require('./board');
 const { Player } = require('./player');
@@ -12,7 +12,7 @@ class Game {
     if (!(playerX instanceof Player) || !(playerO instanceof Player)) {
       throw new ValidationError('Game requires two Player instances');
     }
-    if (playerX.mark !== MARKS.X || playerO.mark !== MARKS.O) {
+    if (playerX.mark !== Mark.X || playerO.mark !== Mark.O) {
       throw new ValidationError('First player must use X and second player must use O');
     }
 

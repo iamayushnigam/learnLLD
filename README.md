@@ -12,6 +12,17 @@ npm test
 npm start
 ```
 
+## LRU Cache
+
+A beginner-friendly in-memory cache with O(1) get and put operations, using a
+hash map and doubly linked list. It includes UML, runnable JavaScript, and tests:
+
+```bash
+cd lru-cache
+npm test
+npm start
+```
+
 ## Tic Tac Toe
 
 A beginner-friendly two-player Tic Tac Toe design with UML, a move sequence diagram, runnable JavaScript, and tests is in [`tic-tac-toe/`](./tic-tac-toe/).

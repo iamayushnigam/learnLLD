@@ -1,4 +1,4 @@
-const { BOARD_SIZE, MARKS } = require('./constants');
+const { BOARD_SIZE, Mark } = require('./enums');
 const { InvalidMoveError, ValidationError } = require('./errors');
 
 class Board {
@@ -9,7 +9,7 @@ class Board {
         row < 0 || row >= BOARD_SIZE || column < 0 || column >= BOARD_SIZE) {
       throw new InvalidMoveError('Move must be inside the 3x3 board');
     }
-    if (!Object.values(MARKS).includes(mark)) {
+    if (!Object.values(Mark).includes(mark)) {
       throw new ValidationError('Mark must be X or O');
     }
     if (this.#cells[row][column] !== null) {
